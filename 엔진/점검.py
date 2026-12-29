@@ -74,11 +74,13 @@ with tempfile.TemporaryDirectory() as t:
     for bad in ('../x', 'zz', 'A' * 8):
         try: app.pad(dict(id=bad, rows=[])); raise SystemExit('saved ' + bad)
         except ValueError: pass
-# pulling an edge keeps the shape and the opposite side
+# the window opens in its shape; pulling an edge moves that edge only
 box = (100, 100, 1700, 1100)
 for work in ((0, 0, 2560, 1392), (0, 0, 1080, 1880)): n = app.Pane.fit(type('P', (), {'work': lambda _: work})()); assert abs((n[2] - n[0]) / (n[3] - n[1]) - 1.6) < .01 and n[0] >= 0 and n[1] >= 0 and n[2] <= work[2] and n[3] <= work[3], n  # full size keeps the shape
-for edge, dx, dy in (('e', -160, 5), ('w', 160, 5), ('n', 5, 100), ('s', 5, -100), ('nw', 160, 20), ('se', -20, -100)): n = app.pull(box, edge, dx, dy); assert n[2] - n[0] == 1440 and n[3] - n[1] == 900 and all(n[i] == box[i] for i, e in enumerate('eswn') if e in edge), (edge, n)  # e keeps the left side, s the top, w the right, n the bottom
-assert app.pull(box, 'move', 7, -3) == (107, 97, 1707, 1097) and app.pull(box, 'e', -9999, 0)[2] == 1000
+for edge, new in (('e', (100, 100, 1740, 1100)), ('w', (140, 100, 1700, 1100)), ('n', (100, 130, 1700, 1100)), ('s', (100, 100, 1700, 1130)), ('nw', (140, 130, 1700, 1100)), ('se', (100, 100, 1740, 1130))): assert app.pull(box, edge, 40, 30) == new, (edge, app.pull(box, edge, 40, 30))
+assert app.pull(box, 'move', 7, -3) == (107, 97, 1707, 1097) and app.pull(box, 'nw', 9999, 9999) == (800, 538, 1700, 1100) and app.pull(box, 'se', 9999, 9999, most=(2560, 1392)) == (100, 100, 2660, 1492)  # never too small to use, never bigger than the screen
+# it opens where it was closed, on whatever screen there is
+work = (0, 0, 2560, 1392); assert app.inside(box, work) == box and app.inside((2600, -200, 3700, 1600), work) == (1460, 0, 2560, 1392) and app.inside((-50, 900, 1150, 1700), work) == (0, 592, 1200, 1392)
 # a new version: numbers are compared as numbers; only the program's own files get in; a change that fails half-way is undone
 import update
 assert update.number('3.10') > update.number('3.9') > update.number('3.4') and update.number('v3') == update.number('3.x') == ()

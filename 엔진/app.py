@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 import books, update
 
-VERSION, MADE = '3.8', '2026년 12월 29일'
+VERSION, MADE = '3.9', '2026년 12월 29일'
 HERE = Path(__file__).resolve().parent; ROOT = HERE.parent; VOICES = ROOT / '목소리'; OUT = ROOT / '만든 소리'; FORMS = ROOT / '대본 양식'; PADS = ROOT / '대본'; FACE = HERE / '화면'; LAWS = HERE / '라이선스'; TMP = HERE / '임시'; SET = HERE / '설정.json'
 PORT = int(os.environ.get('PORT', 8777)); URL = f'http://127.0.0.1:{PORT}/'; SR = 48000; QUIET = 0x08000000  # no black window
 if sys.stdout is None or 'pythonw' in sys.executable.lower(): sys.stdout = sys.stderr = open(HERE / '기록.txt', 'a' if multiprocessing.parent_process() else 'w', encoding='utf-8', buffering=1)
@@ -184,10 +184,12 @@ def folder(v):
 def info(v): return json.loads((folder(v) / '정보.json').read_text('utf-8'))
 
 
+pen = threading.Lock()  # the window writes here too, maybe while the model is being loaded
 def settings(**new):
-    s = json.loads(SET.read_text('utf-8')) if SET.exists() else {}
-    if new: s.update(new); put(SET, s)
-    return s
+    with pen:
+        s = json.loads(SET.read_text('utf-8')) if SET.exists() else {}
+        if new: s.update(new); put(SET, s)
+        return s
 
 
 def put(path, what): t = path.with_suffix('.new'); t.write_text(json.dumps(what, ensure_ascii=False, indent=0), 'utf-8'); os.replace(t, path)
@@ -654,7 +656,7 @@ class Page(http.server.BaseHTTPRequestHandler):
 class Server(http.server.ThreadingHTTPServer): allow_reuse_address = False; daemon_threads = True  # one program at a time
 
 
-U = ctypes.WinDLL('user32'); BOX = wintypes.RECT; SHAPE = 1.6  # the front plate is 1440 x 900, whatever the size of the window
+U = ctypes.WinDLL('user32'); BOX = wintypes.RECT; SHAPE = 1.6  # how the window opens the first time; after that it may have any shape, and the page fills it
 
 
 class Monitor(ctypes.Structure): _fields_ = [('size', wintypes.DWORD), ('all', BOX), ('work', BOX), ('flags', wintypes.DWORD)]
@@ -664,12 +666,17 @@ U.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(BOX)]; U.SetWindowPos.
 U.IsIconic.argtypes = U.SetForegroundWindow.argtypes = [wintypes.HWND]; U.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]; U.GetAsyncKeyState.restype = ctypes.c_short
 
 
-def pull(box, edge, dx, dy, least=900, most=9999):
-    """The window after one of its edges was pulled this far; the shape stays, the opposite side stays where it is."""
+def pull(box, edge, dx, dy, least=(900, 562), most=(9999, 9999)):
+    """The window after one of its edges was pulled this far; the opposite side stays where it is."""
     x0, y0, x1, y1 = box
     if edge == 'move': return x0 + dx, y0 + dy, x1 + dx, y1 + dy
-    w = x1 - x0; by = [w + (dx if 'e' in edge else -dx)] * ('e' in edge or 'w' in edge) + [w + (dy if 's' in edge else -dy) * SHAPE] * ('s' in edge or 'n' in edge); w = round(min(most, max(least, max(by, key=lambda v: abs(v - w))))); h = round(w / SHAPE)
+    w, h = (min(m, max(l, n)) for l, n, m in zip(least, (x1 - x0 + dx * (('e' in edge) - ('w' in edge)), y1 - y0 + dy * (('s' in edge) - ('n' in edge))), most))
     return (x1 - w if 'w' in edge else x0), (y1 - h if 'n' in edge else y0), (x1 if 'w' in edge else x0 + w), (y1 if 'n' in edge else y0 + h)
+
+
+def inside(box, work):
+    """The remembered window on the screen there is now: a smaller screen, or one that was taken away, must not hide it."""
+    (x0, y0, x1, y1), (a, b, c, d) = box, work; w = min(x1 - x0, c - a); h = min(y1 - y0, d - b); x = min(max(x0, a), c - w); y = min(max(y0, b), d - h); return x, y, x + w, y + h
 
 
 def label(h):
@@ -706,7 +713,11 @@ class Pane:
         def allow(_, e):  # the microphone, for this program's own page and nothing else
             if e.PermissionKind == Kind.Microphone and str(e.Uri).startswith(URL): e.State = State.Allow
         def go(): self.w.native.browser.webview.CoreWebView2.PermissionRequested += allow; label(self.h)
-        self.w.native.Invoke(Action(go)); self.put(*self.fit(.86)); self.round(True); self.w.show()
+        self.w.native.Invoke(Action(go)); self.put(*self.fit(.86)); *box, full = settings().get('window') or [False]
+        if box: self.put(*box); self.put(*inside(box, self.work()))  # first onto its screen, then to fit there
+        if full: self.was = self.box(); self.put(*self.work())
+        self.round(not self.was); self.w.show()
+    def note(self): settings(window=[*(self.was or self.box()), bool(self.was)])  # where it opens next time
     def closing(self):
         if self.sure or not (state['learn'] or draft or state['job']): return True
         with asked: asked.notify_all()
@@ -715,18 +726,19 @@ class Pane:
         if what == 'min': U.ShowWindow(self.h, 6)
         if what == 'max':
             if self.was: self.put(*self.was); self.was = None
-            else: self.was = self.box(); self.put(*self.work())  # the plate keeps its shape in the middle; the wood goes on to both sides
-            self.round(not self.was)
+            else: self.was = self.box(); self.put(*self.work())
+            self.round(not self.was); self.note()
         if what == 'front': U.IsIconic(self.h) and U.ShowWindow(self.h, 9); U.SetForegroundWindow(self.h)
         if what in ('close', 'quit'): self.sure = what == 'quit'; threading.Timer(.05, self.w.destroy).start()
         if re.fullmatch('move|[ns]?[ew]?', what) and what and not self.was: threading.Thread(target=self.grab, args=(what,), daemon=True).start()
         return {'max': bool(self.was)}
     def grab(self, edge):
-        key = 2 if U.GetSystemMetrics(23) else 1; p = wintypes.POINT(); U.GetCursorPos(ctypes.byref(p)); x, y = p.x, p.y; box = self.box(); big = self.fit(); last = None
+        key = 2 if U.GetSystemMetrics(23) else 1; p = wintypes.POINT(); U.GetCursorPos(ctypes.byref(p)); x, y = p.x, p.y; box = self.box(); a, b, c, d = self.work(); last = None
         while U.GetAsyncKeyState(key) < 0:
-            U.GetCursorPos(ctypes.byref(p)); new = pull(box, edge, p.x - x, p.y - y, 900, big[2] - big[0])
+            U.GetCursorPos(ctypes.byref(p)); new = pull(box, edge, p.x - x, p.y - y, most=(c - a, d - b))
             if new != last: self.put(*new); last = new
             time.sleep(.006)
+        if last: self.note()
 
 
 def again():
