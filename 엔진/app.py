@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 import books, update
 
-VERSION, MADE = '3.9', '2026년 12월 29일'
+VERSION, MADE = '3.10', '2026년 12월 29일'
 HERE = Path(__file__).resolve().parent; ROOT = HERE.parent; VOICES = ROOT / '목소리'; OUT = ROOT / '만든 소리'; PADS = ROOT / '대본'; FACE = HERE / '화면'; LAWS = HERE / '라이선스'; TMP = HERE / '임시'; SET = HERE / '설정.json'
 PORT = int(os.environ.get('PORT', 8777)); URL = f'http://127.0.0.1:{PORT}/'; SR = 48000; QUIET = 0x08000000  # no black window
 if sys.stdout is None or 'pythonw' in sys.executable.lower(): sys.stdout = sys.stderr = open(HERE / '기록.txt', 'a' if multiprocessing.parent_process() else 'w', encoding='utf-8', buffering=1)
