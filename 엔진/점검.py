@@ -1,5 +1,5 @@
 """Quick self-check, no graphics card needed:  venv/Scripts/python.exe 점검.py"""
-import io, subprocess, tempfile, zipfile
+import io, re, subprocess, tempfile, zipfile
 from pathlib import Path
 import numpy as np, app, books
 
@@ -14,10 +14,16 @@ for name, data in (('a.doc', b'x'), ('a.wav', b'RIFF'), ('a.mp3', b'ID3'), ('a.p
     try: books.paragraphs(name, data); raise SystemExit('opened ' + name)
     except ValueError: pass
 # a file -> a script: the form, its title, manners, chapter heads and the ends of paragraphs
-new = lambda s, n='새 대본 12월29일 17시20분10초.txt': books.script(n, s.encode()); text = '# 1장 시작\n**굵은** 첫 줄이다.\n[흥분] 해냈다!\n[온화]\n이제 쉬자.\n제2장 끝\n' + '긴 문단이다. ' * 30
-j = new(books.FORM + text); assert j['title'] == '' and [r['way'] for r in j['rows'][:5]] == ['담백하게', '담백하게', '신나게', '따뜻하게', '따뜻하게'] and [r['text'] for r in j['rows'][:5]] == ['1장 시작', '굵은 첫 줄이다.', '해냈다!', '이제 쉬자.', '제2장 끝'], j
-assert [i for i, r in enumerate(j['rows']) if r.get('h')] == [0, 4] and [i for i, r in enumerate(j['rows']) if r.get('end')] == [0, 4, len(j['rows']) - 1] and new(books.FORM + books.FORM.replace('제목:', '제목: 새 책') + text) == {'title': '새 책', 'rows': j['rows']} and new(text, '소설.txt')['title'] == '소설'
-for bad in (books.FORM, ' \n '):
+def same(s, n='.txt'): j = books.script(n, s.encode()); return j['title'], [(r['way'], r.get('h'), r['text']) for r in j['rows']]
+ex = books.ORDER.split('[보기]\n')[1].split('\n\n')[0]; good = same(ex); assert good[0] == '봄맞이 찻잔 소개' and [r[0] for r in good[1]] == ['이야기하듯', '신나게', '놀란듯', '화내듯', '진지하게', '따뜻하게'] and good[1][0][2] == '아침마다 쓰는 찻잔, 언제 바꾸셨습니까?', good      # what the AI is shown is read as it is meant
+cells = [re.match(r'(\d+)\. \[(.+?)\] (.+)', x).groups() for x in ex.split('\n')[1:]]; table = lambda a, b: '제목: 봄맞이 찻잔 소개\n' + '\n'.join(a + b.join(c) + a for c in [('번호', '말투', '문장'), *[('---',) * 3] * bool(a), *cells])
+for s in (f'네, 대본입니다.\n\n```text\n{ex}\n```\n\n더 고칠 곳이 있을까요?', ex.replace('\n', '\r\n\r\n'), ex.replace('[', '**[').replace(']', ']**').replace('제목:', '**제목:**'), ex.replace('. [', ') (').replace(']', ')'), ex.replace('[', '[말투: ').replace(']', ' / 호흡: 0.5초]'), ex.replace(']', ', 아주 길게]'), '\n'.join(x.split('. ', 1)[-1] for x in ex.split('\n')), table('|', '|') + '\n\n어떠십니까?', table('', '\t')): assert same(s) == good, (s, same(s))      # and so is every other dress it may come in
+assert [r[2] for r in same('(진지한 표정으로) 말했다.\n[보통 사람들] 이야기.\n1. 물을 끓인다.\n2. 컵에 붓는다.\n가격 | 이름')[1]] == ['(진지한 표정으로) 말했다.', '[보통 사람들] 이야기.', '1. 물을 끓인다.', '2. 컵에 붓는다.', '가격 | 이름']      # ordinary texts keep every word
+assert set(re.findall(r'^(\S+): ', books.ORDER.split('[말투]\n')[1].split('[모양]')[0], re.M)) == set(re.findall(r'\[(.+?)\]', ex)) and [w for w in re.findall(r'\[(.+?)\]', ex) if books.manner(w) != w] == ['보통'] and [same(f'[{w}] 네.')[1][0][::2] for w in ('놀란 듯', '화난 듯이', '담백', '대화하듯', '보통', '신나게, 보통')] == [(w, '네.') for w in ('놀란듯', '화내듯', '담백하게', '이야기하듯', '이야기하듯', '신나게')] and same('| 빠르기 | 말투 | 문장 |\n|---|---|---|\n| 보통 | 진지하게 | 하나입니다. |\n| 보통 | 보통 | 둘입니다. |')[1][0][0] == '진지하게' and books.ORDER.endswith(': ') and set(app.TOLD) < set(books.MANNERS.values())
+OLD = '제목:\n말투: 담백\n\n==================== 본문 (이 줄 아래에 붙여넣기) ====================\n\n'; new = lambda s, n='새 대본 12월29일 17시20분10초.txt': books.script(n, s.encode()); text = '# 1장 시작\n**굵은** 첫 줄이다.\n[흥분] 해냈다!\n[온화]\n이제 쉬자.\n제2장 끝\n' + '긴 문단이다. ' * 30
+j = new(OLD + text); assert j['title'] == '' and [r['way'] for r in j['rows'][:5]] == ['담백하게', '담백하게', '신나게', '따뜻하게', '따뜻하게'] and [r['text'] for r in j['rows'][:5]] == ['1장 시작', '굵은 첫 줄이다.', '해냈다!', '이제 쉬자.', '제2장 끝'], j
+assert [i for i, r in enumerate(j['rows']) if r.get('h')] == [0, 4] and [i for i, r in enumerate(j['rows']) if r.get('end')] == [0, 4, len(j['rows']) - 1] and new(OLD + OLD.replace('제목:', '제목: 새 책') + text) == {'title': '새 책', 'rows': j['rows']} and new(text, '소설.txt')['title'] == '소설'
+for bad in (OLD, ' \n '):
     try: new(bad); raise SystemExit('nothing to read, yet opened')
     except ValueError: pass
 # trimming, joining, retrying a take that ran away
@@ -42,10 +48,10 @@ with tempfile.TemporaryDirectory() as t:
     for q in ({'model': '고품질'}, {'model': 'x'}):
         try: app.change(q); raise SystemExit('changed while busy')
         except ValueError: pass
-# tone knobs: +6 at a knob makes that pitch twice as loud and leaves far ones alone
-tone = lambda f: np.sin(2 * np.pi * f * np.arange(48000) / 48000).astype(np.float32) * .1; size = lambda x: np.sqrt((x[9600:] ** 2).mean())
-for g, f, far in (([6, 0], 30, 18000), ([0, 6], 18000, 60)): assert abs(size(app.tone(tone(f), g)) / size(tone(f)) - 2) < .1, f; assert abs(size(app.tone(tone(far), g)) / size(tone(far)) - 1) < .05, f
-assert app.tone(hum, [0, 0]) is hum and abs(app.tone(hum * 3, [9, 9])).max() <= .971
+# pace and pitch: each changes only what it is called
+top = lambda x: np.abs(np.fft.rfft(x * np.hanning(len(x)))).argmax() * 48000 / len(x); a440 = np.sin(2 * np.pi * 440 * np.arange(96000) / 48000).astype(np.float32) * .1
+for v, p in ((1, 4), (1, -4), (.7, 0), (1.3, 2)): x = app.bend(a440, v, p); assert abs(len(x) / (96000 / v) - 1) < .01 and abs(np.log2(top(x) / 440) * 12 - p) < .3, (v, p, len(x), top(x))
+assert app.bend(hum, 1, 0) is hum
 # numbers and marks, as a person says them
 for a, b in {'12,500원': '만 이천오백원', '오후 3시 30분': '오후 세 시 삼십분', '2026년 12월 29일': '이천이십육년 십이월 이십구일', '1997년': '천구백구십칠년', '20개': '스무 개', '29번': '스물아홉 번', '3개월': '삼개월', '24시간': '이십사시간', '3시간': '세 시간', '12시': '열두 시', '100명': '백명', '3.5배': '삼 점 오배', '50%': '오십 퍼센트',
              '010-1234-5678': '공일공 일이삼사 오육칠팔', '1억 2000만 원': '일억 이천만 원', '15000': '만 오천', '110000': '십일만', '0점': '영점', '숫자 없음': '숫자 없음'}.items(): assert app.numbers(a) == b, (a, app.numbers(a), b)
@@ -66,11 +72,10 @@ for bad in ('../x', 'a' * 31, 'A' * 32, '../../ab.cd', 'aaaaaaaa.bbbbbbbb.담백
     except ValueError: pass
 # scripts come back as they were saved, and nothing outside their folder can be named
 with tempfile.TemporaryDirectory() as t:
-    app.PADS = app.TMP = Path(t); app.OUT = Path(t) / '소리'; app_sf.write(Path(t) / f"{'f' * 32}.flac", hum, 48000); row = dict(text='한 줄', way='담백하게', at=0, takes=[dict(id='f' * 32, text='한 줄', way='담백하게', voice='a' * 8, secs=1.5)]); gone = dict(row, takes=[dict(row['takes'][0], id='e' * 32), row['takes'][0]], at=1, h=1); j = app.pad(dict(title='제목', rows=[row])); app.pad(dict(j, title='새 제목', rows=[row, gone])); k, = app.pads(); assert k['title'] == '새 제목' and k['rows'][0] == row and k['rows'][1] == dict(row, h=1) and k['made'] == j['made']      # a sound that is no longer there is forgotten
-    one = ['f' * 32, .5]; size_ = lambda f: float(subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', str(f)], capture_output=True, text=True).stdout)
-    f = app.save(dict(parts=[dict(name='', rows=[one, one])], name='가', speed=1, eq=[0, 0], each=False))['path']; assert f.endswith('.wav') and abs(size_(f) - 2.5) < .02; f = app.save(dict(parts=[dict(name='', rows=[[one[0], 3]] * 160)], name='긴 것', speed=1.25, eq=[3, 0], each=False))['path']; assert f.endswith('.mp3') and abs(size_(f) - (160 / 1.25 + 159 * 3)) < 2, size_(f)
-    d = Path(app.save(dict(parts=[dict(name='1장', rows=[one]), dict(name='2장?', rows=[one])], name='나', speed=1, eq=[0, 0], each=True))['path']); assert sorted(x.name for x in d.iterdir()) == ['01 1장.wav', '02 2장.wav']
-    app.FORMS = Path(t) / '양식'; app.os.startfile = lambda f: None; app.form(); app.form(); f, = app.FORMS.iterdir(); assert app.saved() is None; f.write_bytes(f.read_bytes() + '글이다.'.encode()); app.os.utime(f, (1, 1)); assert app.saved() == f.name and app.saved() is None and app.filled(f.name)['rows'][0]['text'] == '글이다.'
+    app.PADS = app.TMP = Path(t); app.OUT = Path(t) / '소리'; app_sf.write(Path(t) / f"{'f' * 32}.flac", hum, 48000); row = dict(text='한 줄', way='담백하게', at=0, takes=[dict(id='f' * 32, text='한 줄', way='담백하게', voice='a' * 8, secs=1.5)]); gone = dict(row, takes=[dict(row['takes'][0], id='e' * 32), row['takes'][0]], at=1, h=1); j = app.pad(dict(title='제목', rows=[row])); app.pad(dict(j, title='새 제목', rows=[row, gone])); k, = app.pads(); assert k['title'] == '새 제목' and k['rows'][0] == row and k['rows'][1] == dict(row, h=1) and k['made'] == j['made']; app.pad(dict(j, rows=[dict(row, pitch=-4, pace=.85), dict(row, pitch=50, pace=9), row])); assert [[r.get(k) for k in ('pitch', 'pace')] for r in app.pads()[0]['rows']] == [[-4, .85], [6, 1.6], [None] * 2]      # a sound that is no longer there is forgotten; what was chosen for a line is kept
+    one = ['f' * 32, .5, 1, 0]; size_ = lambda f: float(subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', str(f)], capture_output=True, text=True).stdout)
+    f = app.save(dict(parts=[dict(name='', rows=[one, one])], name='가', each=False))['path']; assert f.endswith('.wav') and abs(size_(f) - 2.5) < .02; f = app.save(dict(parts=[dict(name='', rows=[[one[0], 3.0, 1, 0]] * 158 + [[one[0], 3, 1.3, 2], [one[0], 3, .7, 0]])], name='긴 것', each=False))['path']; assert f.endswith('.mp3') and abs(size_(f) - (158 + 1 / 1.3 + 1 / .7 + 159 * 3)) < 2, size_(f)      # every line at its own pace and pitch
+    d = Path(app.save(dict(parts=[dict(name='1장', rows=[one]), dict(name='2장?', rows=[one])], name='나', each=True))['path']); assert sorted(x.name for x in d.iterdir()) == ['01 1장.wav', '02 2장.wav']
     for bad in ('../x', 'zz', 'A' * 8):
         try: app.pad(dict(id=bad, rows=[])); raise SystemExit('saved ' + bad)
         except ValueError: pass
@@ -101,7 +106,7 @@ with tempfile.TemporaryDirectory() as t:
     except FileNotFoundError: assert read() == {'옛것'}
     assert (t / '설정.json').read_text('utf-8') == '내 것'; update.HERE, update.NEW, update.OLD = was
 # every licence that is listed is there; the program never chats, only its question window asks
-import json, re
+import json
 for l in json.loads((app.LAWS / '목록.json').read_text('utf-8')): assert (app.LAWS / l['file']).stat().st_size > 99, l
 for f in ('app.py', 'books.py', 'update.py', '녹음글.json', '화면/page.js', '화면/index.html'): bad = re.findall(r'[가-힣]+(?:요|죠)(?=[\s.,!?\'"”)<·]|$)', (app.HERE / f).read_text('utf-8')); bad = [b for b in bad if not b.endswith('드릴까요') and b not in ('필요', '소요', '중요', '주요', '요')]; assert not bad, (f, bad)
 print('이상 없음')

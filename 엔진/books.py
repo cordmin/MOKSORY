@@ -101,10 +101,90 @@ def decode(data):
     return data.decode('utf-8', 'replace')
 
 
+MANNERS = {'신나': '신나게', '진지': '진지하게', '따뜻': '따뜻하게', '대화': '이야기하듯', '화내': '화내듯', '화난': '화내듯', '놀란': '놀란듯', '담백': '담백하게', '흥분': '신나게', '온화': '따뜻하게', '보통': '이야기하듯'}; MOST = 20000      # what may be written -> the name it is kept under
+ORDER = """소리 내어 읽을 대본이 필요합니다.
+대본은 제 목소리로 읽어 주는 프로그램에 그대로 붙여넣습니다. 소리는 그 프로그램이 만드니, 읽을 글만 써 주십시오.
+
+[쓰기 전에]
+- 맨 아래에 적은 부탁대로 씁니다. 비어 있으면 지금까지 나눈 대화에서 찾습니다.
+- 함께 만들던 영상이나 글이 있으면 그 내용, 장면 순서, 길이에 맞춥니다.
+- 무엇을, 누구에게, 몇 분 동안 말하는지 알 수 없으면 한 번에 모아서 묻고, 답을 들은 뒤에 씁니다.
+- 이미 쓴 글을 받으면 뜻은 그대로 두고 아래 모양으로 바꿉니다.
+
+[듣기 좋게]
+- 눈으로 읽는 글이 아니라, 귀로 듣는 말로 씁니다.
+- 첫 문장에서 관심을 끌고, 마지막은 짧게 맺습니다.
+- 한 문장에는 한 가지만, 40자 안팎으로 씁니다. 숨 쉴 곳에는 쉼표를 찍습니다.
+- 숫자, 영어, 기호는 읽는 소리대로 한글로 씁니다. (3개 → 세 개, AI → 에이아이, 50% → 오십 퍼센트)
+- 1분은 띄어쓰기를 빼고 약 300자입니다.
+
+[말투]
+문장마다 하나를 고릅니다. 바탕은 보통이고, 느낌이 바뀌는 곳에서만 다른 말투를 씁니다.
+보통: 편하게 이야기하듯
+신나게: 기쁜 소식, 들뜬 마음
+진지하게: 중요한 말, 조심할 점
+따뜻하게: 인사, 고마움, 위로
+화내듯: 화가 나서 따지는 말
+놀란듯: 깜짝 놀라서 하는 말
+
+[모양]
+제목: 대본 제목
+번호. [말투] 문장
+
+[보기]
+제목: 봄맞이 찻잔 소개
+1. [보통] 아침마다 쓰는 찻잔, 언제 바꾸셨습니까?
+2. [신나게] 오늘은, 새로 나온 봄꽃 찻잔을 소개합니다!
+3. [놀란듯] 이렇게 예쁜 잔이, 단돈 만 원이라니!
+4. [화내듯] 왜 이제야 알려 줬어!
+5. [진지하게] 다만, 뜨거운 물을 부을 때는 조심해야 합니다.
+6. [따뜻하게] 오늘도 따뜻한 하루 보내시기 바랍니다.
+
+[지킬 것]
+- 번호 하나에 한 문장만 씁니다.
+- 말투는 위에 있는 여섯 가지만, 적힌 그대로 씁니다.
+- 장이 나뉘면 번호 없이 "# 장 제목" 줄을 넣습니다.
+- 적힌 글자는 모두 소리로 나옵니다. 장면 설명, 배경 음악, 그림 글자, 굵은 글씨는 넣지 않습니다.
+- 대본은 한 번에 복사할 수 있게 코드 블록 하나에 담습니다.
+- 고칠 때도 고친 곳만이 아니라, 대본 전체를 다시 씁니다.
+
+부탁할 내용: """
+RESTS = '아주 길게|길게|보통|짧게'; KNOWN = '|'.join([*MANNERS.values(), *(k + r'(?:하게|하듯이?|\s?듯이?)?' for k in MANNERS), RESTS]); SECS = r'\d+(?:\.\d+)?\s*초'; LABEL = '말투|감정|느낌|호흡|쉼'
+TAG = re.compile(r'(\(?\d{1,5}\s*[.):번]*\s*)?[\[(【]([^\[\]()【】]{1,40})[\])】]\s*[:：]?\s*')
+
+
+def manner(t, other=''): return next((w for k, w in MANNERS.items() if k in t or w in t), other)
+
+
+def mark(t):
+    """대화하듯 -> how a line is said. None: ordinary words, which are read aloud. A word about resting is known too, and left out"""
+    way = manner(t); return way if (way or re.search(f'{SECS}|{RESTS}', t)) and (re.search(LABEL, t) or not re.search(r'[가-힣A-Za-z0-9]', re.sub(f'{SECS}|{KNOWN}', '', t))) else None
+
+
+def tagged(p):
+    m = TAG.match(p); k = mark(m[2]) if m else None
+    return None if k is None else (k, p[m.end():], bool(m[1]))
+
+
+def answer(L):
+    """What an AI gave back: tables become lines, and in a numbered script the talk before and after it goes. Every other text stays as it is."""
+    out = []
+    for x in L:
+        x = x.strip(); c = [q.strip() for q in re.split(r'[|\t]', x.strip('|'))]
+        K = [mark(q) for q in c]
+        if len(c) > 2 and any(k is not None for k in K):
+            t = max((q for q, k in zip(c, K) if k is None and not q.isdigit()), key=len, default=''); x = f"1. [말투 {next(iter(sorted(filter(None, K), key='이야기하듯'.__eq__)), '')} 0초] {t}"
+        elif len(c) > 2 and all(re.fullmatch(rf'번호|순서|문장|대사|내용|{LABEL}|\W*', q) for q in c): continue
+        if not x.startswith('```'): out.append(x)
+    hit = [i for i, x in enumerate(out) if (k := tagged(x)) and k[2]]
+    if len(hit) < 2: return out
+    top = next((i for i, x in enumerate(out[:hit[0]]) if re.match(r'\W*제목\s*[:：]|#', x)), hit[0]); return [re.sub(r'^\d{1,5}[.)]\s+(?!\[)', '', x) for x in out[top:hit[-1] + 1]]
+
+
 def plain(s, md=False):
     if md: s = re.sub(r'```.*?```', '', s, flags=re.S); s = re.sub(r'!?\[([^\]]*)\]\([^)]*\)', r'\1', s); s = re.sub(r'^\s*([-*+]|>)\s+', '', s, flags=re.M); s = re.sub(r'[*_`]{1,3}', '', s)
     s = re.sub(r'\*\*(.+?)\*\*', r'\1', s)
-    L = s.splitlines(); wrapped = len(L) > 20 and sum(35 < len(x) < 90 and not re.search(r'[.!?"”]\s*$', x) for x in L) > len(L) * .4  # old text files break every line
+    L = answer(s.splitlines()); wrapped = len(L) > 20 and sum(bool(tagged(x)) for x in L) < 2 and sum(35 < len(x) < 90 and not re.search(r'[.!?"”]\s*$', x) for x in L) > len(L) * .4  # old text files break every line
     return join_lines(L) if wrapped else L
 
 
@@ -131,54 +211,24 @@ def pieces(text, most=110):
     return [s.strip() for s in out if re.search(r'[가-힣A-Za-z0-9]', s)]
 
 
-FORM = """MOKSORY 대본 양식
-
-
-[ 쓰는 법 ]
-
-1. 맨 아래 '본문' 줄 밑에 대본이나 책의 글을 붙여넣습니다.
-2. 저장합니다. (Ctrl + S)
-3. 프로그램으로 돌아가면 이 대본을 추가할지 묻습니다.
-
-
-[ AI에게 맡길 때 ]
-
-이 양식을 모두 복사해 AI에게 주고 "이 양식대로 대본을 써 줘"라고 시킵니다.
-받은 글을 '본문' 줄 밑에 그대로 붙여넣습니다.
-
-
-[ 더 쓸 수 있는 것 - 안 써도 됩니다 ]
-
-# 1장 첫 만남         줄 앞에 # 을 붙이면 장 제목이 됩니다. 목록에서 눌러 바로 찾아갈 수 있습니다.
-[흥분] 해냈습니다!    그 줄만 말투가 바뀝니다. 말투는 담백, 대화, 흥분, 진지, 온화 다섯 가지입니다.
-[온화]                말투만 혼자 적으면 그 아래 줄부터 모두 바뀝니다.
-
-
-제목:
-말투: 담백
-
-==================== 본문 (이 줄 아래에 붙여넣기) ====================
-
-"""
-MANNERS = {'담백': '담백하게', '대화': '이야기하듯', '흥분': '신나게', '진지': '진지하게', '온화': '따뜻하게'}; CALLS = '|'.join(MANNERS); MOST = 20000
 CHAPTER = r'(제\s?\d+\s?[장부편절화막]|\d+\s?[장부편화막](?=[\s.:]|$)|(프롤로그|에필로그|머리말|서문|들어가며|들어가는 글|나가며|맺음말|작가의 말|chapter\s+\d+)(?=[\s.:]|$))'
 
 
 def script(name, data):
     """A file -> a title and lines of one breath each. h: a chapter head, end: the last line of a paragraph, after which the voice rests longer."""
     title = way = ''; name = re.sub(r'^새 대본 \d.*(?=\.txt$)', '', name)
-    if re.search(r'\.(txt|md)$', name.lower()) and (cut := [*re.finditer(r'^[ \t]*={3,}[ \t]*본문.*$', s := decode(data), re.M)]):   # the form, perhaps with the whole form filled in by an AI pasted into it: the last one counts
-        head, data = s[:cut[-1].start()], s[cut[-1].end():].encode(); title = ([''] + re.findall(r'^[ \t]*제목[ \t]*[:：][ \t]*(\S.*)$', head, re.M))[-1]; way = MANNERS.get((['']+ re.findall(rf'^[ \t]*말투[ \t]*[:：][ \t]*({CALLS})', head, re.M))[-1], '')
+    if re.search(r'\.(txt|md)$', name.lower()) and (cut := [*re.finditer(r'^[ \t]*={3,}[ \t]*본문.*$', s := decode(data), re.M)]):   # the text file that was the form up to 3.9, perhaps with the whole form filled in by an AI pasted into it: the last one counts
+        head, data = s[:cut[-1].start()], s[cut[-1].end():].encode(); title = ([''] + re.findall(r'^[ \t]*제목[ \t]*[:：][ \t]*(\S.*)$', head, re.M))[-1]; way = manner((['']+ re.findall(r'^[ \t]*말투[ \t]*[:：](.*)$', head, re.M))[-1])
         if not re.search(r'[가-힣A-Za-z0-9]', data.decode()): raise ValueError('본문이 비어 있음. 본문 줄 아래에 글을 붙여넣고 저장')
     P = paragraphs(name, data); rows = []
-    while P and (m := re.match(r'(제목|말투)\s*[:：]\s*(.*)', P[0])):
+    while P and (m := re.match(r'[#\s]*(제목|말투)\s*[:：]\s*(.*)', P[0])):
         if m[1] == '제목': title = m[2]
-        else: way = MANNERS.get(m[2][:2], way)
+        else: way = manner(m[2], way)
         P = P[1:]
     for p in P:
         h = re.match(r'#+\s*', p); p = p[h.end():] if h else p; w = way
-        if m := re.match(rf'\[\s*({CALLS})\s*\]\s*', p):
-            w = MANNERS[m[1]]; p = p[m.end():]
+        if k := tagged(p):
+            w = k[0] or way; p = k[1]
             if not p: way = w; continue
         h = h or len(p) <= 40 and not re.search(r'[.!?…,]$', p) and re.match(CHAPTER, p, re.I); L = pieces(p)
         rows += [dict(text=t, way=w, **({'h': 1} if h else {}), **({'end': 1} if i + 1 == len(L) and (h or i) else {})) for i, t in enumerate(L)]

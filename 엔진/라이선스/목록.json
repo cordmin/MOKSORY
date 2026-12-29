@@ -49,13 +49,6 @@
   "file": "본고딕.txt"
  },
  {
-  "name": "three.js",
-  "use": "진행 표시 장치",
-  "by": "three.js authors",
-  "law": "MIT License",
-  "file": "three.js.txt"
- },
- {
   "name": "pywebview",
   "use": "프로그램 창",
   "by": "Roman Sirokov",
@@ -89,12 +82,5 @@
   "by": "Hugging Face",
   "law": "Apache License 2.0",
   "file": "Transformers.txt"
- },
- {
-  "name": "나무 무늬",
-  "use": "앞판 그림",
-  "by": "Poly Haven",
-  "law": "CC0 1.0",
-  "file": "나무 무늬.txt"
  }
 ]

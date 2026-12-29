@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 import books, update
 
 VERSION, MADE = '3.9', '2026년 12월 29일'
-HERE = Path(__file__).resolve().parent; ROOT = HERE.parent; VOICES = ROOT / '목소리'; OUT = ROOT / '만든 소리'; FORMS = ROOT / '대본 양식'; PADS = ROOT / '대본'; FACE = HERE / '화면'; LAWS = HERE / '라이선스'; TMP = HERE / '임시'; SET = HERE / '설정.json'
+HERE = Path(__file__).resolve().parent; ROOT = HERE.parent; VOICES = ROOT / '목소리'; OUT = ROOT / '만든 소리'; PADS = ROOT / '대본'; FACE = HERE / '화면'; LAWS = HERE / '라이선스'; TMP = HERE / '임시'; SET = HERE / '설정.json'
 PORT = int(os.environ.get('PORT', 8777)); URL = f'http://127.0.0.1:{PORT}/'; SR = 48000; QUIET = 0x08000000  # no black window
 if sys.stdout is None or 'pythonw' in sys.executable.lower(): sys.stdout = sys.stderr = open(HERE / '기록.txt', 'a' if multiprocessing.parent_process() else 'w', encoding='utf-8', buffering=1)
 os.environ.update(HF_HUB_OFFLINE='1', TOKENIZERS_PARALLELISM='false')
@@ -55,7 +55,7 @@ def voice(taught):
 
 def sing(text, ref, words):
     import numpy as np, torch
-    torch.manual_seed(random.randrange(2 ** 31)); return np.asarray(model.generate(text=text, reference_wav_path=ref, prompt_wav_path=ref, prompt_text=words, inference_timesteps=7), np.float32)
+    torch.manual_seed(random.randrange(2 ** 31)); return np.asarray(model.generate(text=text, reference_wav_path=ref, **(dict(prompt_wav_path=ref, prompt_text=words, inference_timesteps=7) if words else dict(inference_timesteps=10))), np.float32)
 
 
 def hear(x):
@@ -200,7 +200,7 @@ def voices(drafts=False):
     return [dict(i, id=v) for _, v, i in sorted(out, key=lambda x: x[:2]) if drafts or not i.get('draft')]
 
 
-def brief(): return [dict(id=v['id'], name=v['name'], ways=list(v['ways']), secs=round(sum(l['secs'] for l in v['lines'])), lines=len(v['lines']), taught=v.get('taught') or 0) for v in voices()]
+def brief(): return [dict(id=v['id'], name=v['name'], ways=[*v['ways'], *TOLD], secs=round(sum(l['secs'] for l in v['lines'])), lines=len(v['lines']), taught=v.get('taught') or 0) for v in voices()]
 
 
 def use(v):
@@ -307,12 +307,15 @@ def trim(w):
     w = w[max(0, on[0] * n - 2400):(on[-1] + 1) * n + 4800].copy(); w[:240] *= np.linspace(0, 1, 240); w[-1200:] *= np.linspace(1, 0, 1200); return w
 
 
+TOLD = {'화내듯': 'angry, furious tone', '놀란듯': 'surprised, astonished tone'}      # never recorded: the model is told in words, in English, because Korean ones are sometimes read aloud. The calm recording lends the voice
+
+
 def speak(text, way):
     """One breath. A take that is far too slow or fast for its letters has gone wrong: try again, keep the best."""
     import numpy as np
-    ref = str(VOICES / now['id'] / f'{way}.wav'); best = None; want = LEAD * (small() and state['notice']) + .35 + letters(text) / 5.6 + .25 * len(re.findall(r'[,.!?…]+\s', text))  # seconds this should take
+    own = next((w for w in (way, '담백하게') if w in now['ways']), next(iter(now['ways']))); ref = str(VOICES / now['id'] / f'{own}.wav'); said, words = (f'({TOLD[way]}){text}', '') if way in TOLD else (text, now['ways'][own]); best = None; want = LEAD * (small() and state['notice']) + .35 + letters(text) / 5.6 + .25 * len(re.findall(r'[,.!?…]+\s', text))  # seconds this should take
     for _ in range(3):
-        w = trim(talker('sing', text, ref, now['ways'][way])); off = abs(np.log(max(.05, len(w) / SR) / want))
+        w = trim(talker('sing', said, ref, words)); off = abs(np.log(max(.05, len(w) / SR) / want))
         if len(w) and (best is None or off < best[0]): best = (off, w)
         if len(w) and off < .65: break
     if best is None: raise RuntimeError('소리 생성 실패')
@@ -329,26 +332,9 @@ def join(ws, gap):
     return np.concatenate([x for w in ws for x in (w, np.zeros(int(gap * SR), np.float32))][:-1])
 
 
-BANDS = ((220, 'low'), (4500, 'high'))
-
-
-def tone(w, gains):
-    """The two tone knobs. Same sums as the browser's own filters, so the saved file sounds like what was heard."""
-    import numpy as np
-    from scipy.signal import sosfilt
-    sos = []
-    for (f, kind), g in zip(BANDS, gains):
-        g = max(-12., min(12., float(g)))
-        if abs(g) < .05: continue
-        A = 10 ** (g / 40); c = np.cos(2 * np.pi * f / SR); s = np.sin(2 * np.pi * f / SR)
-        k = 1 if kind == 'low' else -1; q = s * np.sqrt(2 * A); b = (A * (A + 1 - k * (A - 1) * c + q), k * 2 * A * (A - 1 - k * (A + 1) * c), A * (A + 1 - k * (A - 1) * c - q)); a = (A + 1 + k * (A - 1) * c + q, -k * 2 * (A - 1 + k * (A + 1) * c), A + 1 + k * (A - 1) * c - q)
-        sos.append([x / a[0] for x in (*b, *a)])
-    return w if not sos else (lambda y: y * min(1, .97 / max(1e-6, np.abs(y).max())))(sosfilt(np.array(sos), w).astype(np.float32))
-
-
 def need(way):
     if not now or not talker: raise ValueError('선택한 목소리 없음')
-    return way if way in now['ways'] else next(iter(now['ways']))
+    return way if way in now['ways'] or way in TOLD else next(iter(now['ways']))
 
 
 def say(q):
@@ -359,33 +345,40 @@ def say(q):
     id = uuid.uuid4().hex; sf.write(TMP / f'{id}.flac', w, SR); return {'id': id, 'secs': round(len(w) / SR, 2)}
 
 
-def take(id, speed=1.0):
-    """A made piece as a file, quicker or slower without changing the pitch."""
+def take(id, speed=1.0, pitch=0.0):
+    """A made piece as a file, quicker or slower, higher or lower."""
     if not re.fullmatch(r'[0-9a-f]{32}', id): raise ValueError('id')
     f = next((f for f in (TMP / f'{id}.flac', TMP / f'{id}.wav') if f.exists()), None)
     if not f: raise ValueError('만든 소리 없음')
-    if abs(speed - 1) < .01: return f
-    speed = min(1.6, max(.6, speed)); g = TMP / f'{id}_{speed:.2f}.wav'
-    if not g.exists(): subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', str(f), '-af', f'rubberband=tempo={speed:.2f}:pitchq=quality:formant=preserved', str(g)], check=True, creationflags=QUIET)
+    if abs(speed - 1) < .01 and abs(pitch) < .01: return f
+    g = TMP / f'{id}_{speed:.2f}_{pitch:.1f}.wav'
+    if not g.exists(): import soundfile as sf; sf.write(g, bend(sf.read(f, dtype='float32')[0], speed, pitch), SR)
     return g
+
+
+def bend(w, speed, pitch):
+    """Speed: 2 is twice as fast. Pitch: half tones up or down. Neither touches the other, and it stays the same person's voice."""
+    import numpy as np
+    if abs(speed - 1) < .01 and abs(pitch) < .01: return w
+    return np.frombuffer(subprocess.run(['ffmpeg', '-v', 'error', '-f', 'f32le', '-ar', str(SR), '-ac', '1', '-i', '-', '-af', f'rubberband=tempo={min(1.6, max(.6, speed)):.2f}:pitch={2 ** (min(6, max(-6, pitch)) / 12):.4f}:pitchq=quality:formant=preserved', '-f', 'f32le', '-'], input=w.tobytes(), stdout=subprocess.PIPE, check=True, creationflags=QUIET).stdout, np.float32)
 
 
 neat = lambda s, n=24: re.sub(r'[^가-힣A-Za-z0-9 ]', '', s)[:n].strip()
 
 
 def save(q):
-    """One sound file, or a folder with one for each part. Written bit by bit, so a whole book fits too; from ten minutes on it is an MP3."""
+    """One sound file, or a folder with one for each part. A row: sound, seconds of rest, pace, pitch. Written bit by bit, so a whole book fits too; from ten minutes on it is an MP3."""
     import soundfile as sf
     parts = [p for p in q['parts'] if p['rows']]; name = f"{time.strftime('%m월%d일 %H시%M분%S초')} {neat(q['name'], 18)}".strip(); d = OUT / name if q.get('each') else OUT; d.mkdir(parents=True, exist_ok=True)
-    kind = 'mp3' if sum(sf.info(take(i)).duration + g for p in parts for i, g in p['rows']) > 600 else 'wav'; f = d
-    for n, p in enumerate(parts, 1): f = d / ((f"{n:0{max(2, len(str(len(parts))))}d} {neat(p['name'], 18)}".strip() if q.get('each') else name) + '.' + kind); write(f, p['rows'], min(1.6, max(.6, float(q['speed']))), q['eq'])
+    kind = 'mp3' if sum(sf.info(take(i)).duration / float(v) + g for p in parts for i, g, v, *_ in p['rows']) > 600 else 'wav'; f = d
+    for n, p in enumerate(parts, 1): f = d / ((f"{n:0{max(2, len(str(len(parts))))}d} {neat(p['name'], 18)}".strip() if q.get('each') else name) + '.' + kind); write(f, p['rows'])
     return {'path': str(d if q.get('each') else f)}
 
 
-def write(f, rows, speed, gains):
+def write(f, rows):
     import numpy as np, soundfile as sf
-    with subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'f32le', '-ar', str(SR), '-ac', '1', '-i', '-', *([] if abs(speed - 1) < .01 else ['-af', f'rubberband=tempo={speed:.2f}:pitchq=quality:formant=preserved']), *(['-b:a', '160k'] if f.suffix == '.mp3' else []), str(f)], stdin=subprocess.PIPE, creationflags=QUIET) as ff:
-        for n, (id, rest) in enumerate(rows, 1): ff.stdin.write(tone(sf.read(take(id), dtype='float32')[0], gains).tobytes() + (np.zeros(int(min(3, float(rest)) * speed * SR), np.float32).tobytes() if n < len(rows) else b''))
+    with subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'f32le', '-ar', str(SR), '-ac', '1', '-i', '-', *(['-b:a', '160k'] if f.suffix == '.mp3' else []), str(f)], stdin=subprocess.PIPE, creationflags=QUIET) as ff:
+        for n, (id, rest, speed, pitch) in enumerate(rows, 1): ff.stdin.write(bend(sf.read(take(id), dtype='float32')[0], float(speed), float(pitch)).tobytes() + (np.zeros(int(min(3, float(rest)) * SR), np.float32).tobytes() if n < len(rows) else b''))
     if ff.returncode: raise RuntimeError('소리 파일 저장 실패')
 
 
@@ -410,34 +403,12 @@ def pads():
 def pad(q):
     id = q.get('id') or uuid.uuid4().hex[:8]
     if not re.fullmatch(ID, str(id)): raise ValueError('대본 없음')
-    take = lambda t: dict(id=str(t['id'])[:32], text=str(t['text'])[:6000], way=str(t['way'])[:8], voice=str(t['voice'])[:24], secs=float(t['secs'])); p = dict(id=id, title=str(q.get('title') or '')[:40], made=float(q.get('made') or time.time()), rows=[dict(text=str(r['text'])[:6000], way=str(r['way'])[:8], at=int(r['at']), takes=[take(t) for t in r['takes']], **{k: 1 for k in ('h', 'end') if r.get(k)}) for r in q['rows']])
+    take = lambda t: dict(id=str(t['id'])[:32], text=str(t['text'])[:6000], way=str(t['way'])[:8], voice=str(t['voice'])[:24], secs=float(t['secs'])); p = dict(id=id, title=str(q.get('title') or '')[:40], made=float(q.get('made') or time.time()), rows=[dict(text=str(r['text'])[:6000], way=str(r['way'])[:8], at=int(r['at']), takes=[take(t) for t in r['takes']], **{k: 1 for k in ('h', 'end') if r.get(k)}, **{k: min(b, max(a, float(r[k]))) for k, a, b in (('pitch', -6, 6), ('pace', .6, 1.6)) if r.get(k) is not None}) for r in q['rows']])
     with writing: put(PADS / f'{id}.json', p)
     return dict(id=id, made=p['made'])
 
 
 writing = threading.Lock()
-
-
-# ---- the form: a text file to paste into, opened in the computer's own editor. When it is saved the page asks whether to add it
-given = {}
-
-
-def form(q=None):
-    new = books.FORM.replace('\n', '\r\n').encode('utf-8-sig'); FORMS.mkdir(exist_ok=True); f = next((f for f in FORMS.glob('*.txt') if f.read_bytes() == new), None)   # one that was never filled in is used again
-    if not f:
-        f = FORMS / time.strftime('새 대본 %m월%d일 %H시%M분%S초.txt')
-        with open(f, 'xb') as o: o.write(new)
-    given[f.name] = f.stat().st_mtime_ns; os.startfile(f); return {}
-
-
-def saved():
-    for n, t in list(given.items()):
-        if (f := FORMS / n).exists() and (now_ := f.stat().st_mtime_ns) != t: given[n] = now_; return n
-
-
-def filled(name):
-    if name not in given: raise ValueError('대본 양식 없음')
-    return books.script(name, (FORMS / name).read_bytes())
 
 
 # ---- recording and learning: only live, only the owner's own voice
@@ -603,7 +574,7 @@ def fetch():
     except Exception as e: print('fetch', repr(e)); u.update({'is': 'new', 'why': str(e) if isinstance(e, ValueError) else '인터넷 연결 확인 후 다시 시도'})
 
 
-JOBS = {'/update': renew, '/say': say, '/save': save, '/show': show, '/use': lambda q: use(q['id']) or {}, '/new': new, '/done': done, '/quit': quit_draft, '/learn': learn, '/model': change, '/notice': notice, '/rename': rename, '/remove': remove, '/pad': pad, '/form': form, '/job': lambda q: state.update(job=bool(q['on'])) or {}, '/window': lambda q: pane.do(q['do']) if pane else {}}
+JOBS = {'/update': renew, '/say': say, '/save': save, '/show': show, '/use': lambda q: use(q['id']) or {}, '/new': new, '/done': done, '/quit': quit_draft, '/learn': learn, '/model': change, '/notice': notice, '/rename': rename, '/remove': remove, '/pad': pad, '/job': lambda q: state.update(job=bool(q['on'])) or {}, '/window': lambda q: pane.do(q['do']) if pane else {}}
 RAW = {'/consent': consent, '/line': line, '/open': lambda raw, q: books.script(q['name'], raw)}
 
 
@@ -625,9 +596,9 @@ class Page(http.server.BaseHTTPRequestHandler):
             if u.path == '/state': return self.out({**state, 'voices': brief(), 'frame': bool(pane), 'places': places()})
             if u.path == '/script': return self.out(SCRIPT)
             if u.path == '/pads': return self.out(pads())
+            if u.path == '/order': return self.out({'text': books.ORDER})
             if u.path == '/laws': return self.out([dict(l, text=(LAWS / l['file']).read_text('utf-8')) for l in json.loads((LAWS / '목록.json').read_text('utf-8'))])
-            if u.path == '/form': return self.out(filled(q['name']))
-            if u.path == '/wav': f = take(q['id'], float(q.get('speed', 1))); return self.out(f.read_bytes(), 'audio/flac' if f.suffix == '.flac' else 'audio/wav')
+            if u.path == '/wav': f = take(q['id'], float(q.get('speed', 1)), float(q.get('pitch', 0))); return self.out(f.read_bytes(), 'audio/flac' if f.suffix == '.flac' else 'audio/wav')
             if u.path == '/alive': return self.alive()
             self.out({}, code=404)
         except (ConnectionError, TimeoutError): pass
@@ -648,7 +619,7 @@ class Page(http.server.BaseHTTPRequestHandler):
         try:
             while True:
                 with asked: go = asked.wait(1.5)  # somebody wants to close the window while work is going on: the page asks first
-                n = not go and saved(); self.wfile.write(b'data: close\n\n' if go else f'data: form {n}\n\n'.encode() if n else b': \n\n'); self.wfile.flush()
+                self.wfile.write(b'data: close\n\n' if go else b': \n\n'); self.wfile.flush()
         except OSError: pass
         finally: seen['open'] -= 1; seen['last'] = time.time(); state['job'] = False; self.close_connection = True
 
@@ -698,21 +669,27 @@ class Pane:
     def __init__(self):
         import webview
         U.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)); ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('NaeMoksori'); self.was = None; self.sure = False; self.web = webview
-        self.w = webview.create_window('MOKSORY', URL, width=1200, height=750, frameless=True, easy_drag=False, hidden=True, background_color='#141414'); self.w.events.closing += self.closing; self.w.events.loaded += self.ready
+        self.w = webview.create_window('MOKSORY', URL, width=1200, height=750, frameless=True, easy_drag=False, hidden=True, background_color='#000000'); self.w.events.closing += self.closing; self.w.events.loaded += self.ready
     def run(self): self.web.start(gui='edgechromium', private_mode=False, storage_path=str(HERE / '창'), icon=str(HERE / 'MOKSORY.ico'))
     def box(self): r = BOX(); U.GetWindowRect(self.h, ctypes.byref(r)); return r.left, r.top, r.right, r.bottom
     def put(self, x0, y0, x1, y1): U.SetWindowPos(self.h, None, x0, y0, x1 - x0, y1 - y0, 0x14)
     def work(self): m = Monitor(ctypes.sizeof(Monitor)); U.GetMonitorInfoW(U.MonitorFromWindow(self.h, 2), ctypes.byref(m)); return m.work.left, m.work.top, m.work.right, m.work.bottom
     def fit(self, part=1.):  # the biggest box of the same shape that this screen has room for, in the middle
         x0, y0, x1, y1 = self.work(); w = round(min((x1 - x0) * part, (y1 - y0) * part * SHAPE)); h = round(w / SHAPE); x = (x0 + x1 - w) // 2; y = (y0 + y1 - h) // 2; return x, y, x + w, y + h
-    def round(self, on): v = ctypes.c_int(2 if on else 1); ctypes.windll.dwmapi.DwmSetWindowAttribute(wintypes.HWND(self.h), 33, ctypes.byref(v), 4)
+    def round(self, on): self.dwm(33, 2 if on else 1)
+    def dwm(self, what, v): ctypes.windll.dwmapi.DwmSetWindowAttribute(wintypes.HWND(self.h), what, ctypes.byref(ctypes.c_uint(v)), 4)
+    def clear(self):
+        """Where the page draws nothing, outside its round corners, one sees through the window: Windows mixes it in by its alpha, as an empty blur region makes it do, and black is painted with alpha 0."""
+        from System.Drawing import Color
+        self.w.native.browser.webview.DefaultBackgroundColor = Color.Transparent; area = ctypes.windll.gdi32.CreateRectRgn; area.restype = ctypes.c_void_p; self.dwm(34, 0xFFFFFFFE)  # without the thin line that Windows draws around its own corners
+        ctypes.windll.dwmapi.DwmEnableBlurBehindWindow(wintypes.HWND(self.h), struct.pack('<IiQi4x', 3, 1, area(0, 0, -1, -1), 0))
     def ready(self):
         from System import Action
         from Microsoft.Web.WebView2.Core import CoreWebView2PermissionKind as Kind, CoreWebView2PermissionState as State
         self.w.events.loaded -= self.ready; self.h = self.w.native.Handle.ToInt64()
-        def allow(_, e):  # the microphone, for this program's own page and nothing else
-            if e.PermissionKind == Kind.Microphone and str(e.Uri).startswith(URL): e.State = State.Allow
-        def go(): self.w.native.browser.webview.CoreWebView2.PermissionRequested += allow; label(self.h)
+        def allow(_, e):  # the microphone and what was copied, for this program's own page and nothing else
+            if e.PermissionKind in (Kind.Microphone, Kind.ClipboardRead) and str(e.Uri).startswith(URL): e.State = State.Allow
+        def go(): self.w.native.browser.webview.CoreWebView2.PermissionRequested += allow; label(self.h); self.clear()
         self.w.native.Invoke(Action(go)); self.put(*self.fit(.86)); *box, full = settings().get('window') or [False]
         if box: self.put(*box); self.put(*inside(box, self.work()))  # first onto its screen, then to fit there
         if full: self.was = self.box(); self.put(*self.work())
